@@ -473,6 +473,7 @@
     if (!paths || !paths.length) return;
     opts = opts || {};
     var dur = opts.dur || 0.42;
+    var repeatWin = Number(opts.repeatWindow || 0);
     paths.forEach(function (p, idx) {
       var len = 260;
       try {
@@ -491,20 +492,27 @@
         var dot = parent.querySelector(".me-arrow-dot");
         if (dot && typeof p.getPointAtLength === "function" && typeof p.getTotalLength === "function") {
           var totalLen = p.getTotalLength();
-          var obj = { p: 0 };
+          var cycles = repeatWin > 1.4 ? Math.min(4, 1 + Math.floor(repeatWin / 2.2)) : 1;
+          var passDur = dur * 1.12;
+          var gap = cycles > 1 ? Math.max(passDur + 0.35, repeatWin / cycles) : passDur;
           gsap.set(dot, { opacity: 0 });
-          tl.set(dot, { opacity: 1 }, t0);
-          tl.to(obj, {
-            p: 1,
-            duration: dur * 1.12,
-            ease: "power2.inOut",
-            onUpdate: function () {
-              var pt = p.getPointAtLength(obj.p * totalLen);
-              dot.setAttribute("cx", pt.x.toFixed(1));
-              dot.setAttribute("cy", pt.y.toFixed(1));
-            },
-          }, t0);
-          tl.to(dot, { opacity: 0, duration: 0.16 }, t0 + dur * 1.02);
+          for (var c = 0; c < cycles; c++) {
+            (function (ct0) {
+              var obj = { p: 0 };
+              tl.set(dot, { opacity: 1 }, ct0);
+              tl.to(obj, {
+                p: 1,
+                duration: passDur,
+                ease: "power2.inOut",
+                onUpdate: function () {
+                  var pt = p.getPointAtLength(obj.p * totalLen);
+                  dot.setAttribute("cx", pt.x.toFixed(1));
+                  dot.setAttribute("cy", pt.y.toFixed(1));
+                },
+              }, ct0);
+              tl.to(dot, { opacity: 0, duration: 0.14 }, ct0 + passDur * 0.94);
+            })(t0 + c * gap);
+          }
         }
       }
     });
@@ -512,24 +520,24 @@
 
   function spinOrbitRings(stageEl, at, dur, sw) {
     if (!stageEl) return;
-    var activeStart = sw ? sw.onset : 0;
-    var activeEnd = sw ? Math.max(activeStart + 0.6, sw.endRel) : dur;
-    var spinDur = Math.max(0.5, activeEnd - activeStart - 0.35);
+    var activeStart = sw ? Math.min(sw.onset, 0.08) : 0;
+    var activeEnd = dur + 0.22;
+    var spinDur = Math.max(0.5, activeEnd - activeStart - 0.34);
     var arc = stageEl.querySelector(".me-ring-arc");
     var inner = stageEl.querySelector(".me-ring-inner");
     var glow = stageEl.querySelector(".me-orbit-glow");
     if (arc) {
       gsap.set(arc, { rotation: -24, transformOrigin: "50% 50%", opacity: 0.4 });
-      tl.to(arc, { rotation: 0, opacity: 1, duration: 0.36, ease: "power3.out" }, at + activeStart);
-      tl.to(arc, { rotation: 34, duration: spinDur, ease: "power1.out" }, at + activeStart + 0.36);
+      tl.to(arc, { rotation: 0, opacity: 1, duration: 0.34, ease: "power2.out" }, at + activeStart);
+      tl.to(arc, { rotation: Math.round(spinDur * 18), duration: spinDur, ease: "none" }, at + activeStart + 0.34);
     }
     if (inner) {
       gsap.set(inner, { rotation: 14, transformOrigin: "50% 50%", opacity: 0.25 });
-      tl.to(inner, { rotation: -18, opacity: 0.65, duration: Math.max(0.5, activeEnd - activeStart), ease: "power1.out" }, at + activeStart);
+      tl.to(inner, { rotation: -Math.round((activeEnd - activeStart) * 14), opacity: 0.68, duration: Math.max(0.5, activeEnd - activeStart), ease: "none" }, at + activeStart);
     }
     if (glow) {
-      gsap.set(glow, { opacity: 0.1 });
-      tl.to(glow, { opacity: 0.26, duration: 0.45, ease: "power2.out" }, at + activeStart);
+      gsap.set(glow, { opacity: 0.14 });
+      tl.to(glow, { opacity: 0.3, duration: 0.45, ease: "power2.out" }, at + activeStart);
     }
   }
 
@@ -601,6 +609,119 @@
       });
     },
 
+    me_threat_hook: function (el, s, at, dur, sw) {
+      var m = s.meta || {};
+      var stream = buildWordStream(s);
+      var sceneEnd = safeSceneEnd(dur, sw);
+      var feedRows = q(el, ".me-hook-feed-row");
+      var metrics = q(el, ".me-hook-metric");
+      var blips = q(el, ".me-radar-blip");
+
+      // Anchor primary opening frame immediately at t=0 so frame 0 is dynamic & legible
+      var headEls = [
+        el.querySelector(".me-eyebrow"),
+        el.querySelector(".me-hook-badges > .me-logos-strip") || el.querySelector(".me-hook-badges > .me-logo-badge") || el.querySelector(".me-hook-badges > .me-pill"),
+        el.querySelector(".me-hook-headline"),
+        el.querySelector(".me-hook-sub"),
+        el.querySelector(".me-hook-feed"),
+        el.querySelector(".me-radar-stage"),
+        el.querySelector(".me-radar-core")
+      ];
+      if (at === 0) {
+        gsap.set(headEls, { opacity: 1, y: 0, scale: 1 });
+        markReveal(headEls, 0);
+      } else {
+        var enterAt = visLead(at, sw.onset, 0.03);
+        popIn(el.querySelector(".me-eyebrow"), at, { y: 8, dur: 0.2 });
+        popIn(headEls[1], enterAt, { y: 8, dur: 0.22 });
+        popIn(el.querySelector(".me-hook-headline"), enterAt + 0.02, { y: 10, scale: 0.98, dur: 0.26 });
+        popIn(el.querySelector(".me-hook-sub"), enterAt + 0.08, { y: 8, dur: 0.24 });
+        popIn(el.querySelector(".me-hook-feed"), enterAt + 0.1, { y: 8, scale: 0.99, dur: 0.26 });
+        popIn(el.querySelector(".me-radar-stage"), enterAt + 0.04, { scale: 0.94, dur: 0.3 });
+      }
+      queueSFX("pop", at + sw.onset, { vol: 0.65 });
+
+      // Smooth continuous tactical radar sweep + counter-rotating orbital rings all the way past the cut
+      var sweep = el.querySelector(".me-radar-sweep");
+      if (sweep) {
+        var sweepDur = Math.max(1.2, dur + 0.22 - sw.onset);
+        gsap.set(sweep, { rotation: 0, svgOrigin: "230 230" });
+        tl.to(sweep, { rotation: Math.round(sweepDur * 54), duration: sweepDur, ease: "none" }, at + sw.onset);
+      }
+      spinOrbitRings(el.querySelector(".me-radar-stage"), at, dur, sw);
+
+      // Feed telemetry lines: first line live at start, remaining lines synced to speech
+      var feedBeats = scheduleBeats(s, dur, feedRows.map(function (rw, idx) {
+        var cfg = (m.feed || [])[idx] || {};
+        return { hint: cfg.text || rw.textContent || "", cue: cfg.revealOn || cfg.cue };
+      }), { start: Math.max(0.24, sw.onset + 0.12), end: sceneEnd, ordered: true });
+      feedRows.forEach(function (rw, idx) {
+        if (idx === 0 && at === 0) {
+          gsap.set(rw, { opacity: 1, y: 0, scale: 1 });
+          markReveal(rw, 0);
+          return;
+        }
+        var fRel = feedBeats[idx] != null ? feedBeats[idx] : (0.35 + idx * 1.1);
+        popIn(rw, visLead(at, fRel), { y: 8, scale: 0.98, dur: 0.24 });
+        queueSFX(rw.classList.contains("is-alert") ? "alert" : "click", at + fRel, { vol: rw.classList.contains("is-alert") ? 0.78 : 0.56 });
+      });
+
+      // Radar perimeter blips + ping rings
+      var blipBeats = scheduleBeats(s, dur, blips.map(function (bp, idx) {
+        var cfg = (m.blips || [])[idx] || {};
+        return { hint: cfg.label || bp.textContent || "", cue: cfg.revealOn || cfg.cue };
+      }), { start: Math.max(0.32, sw.onset + 0.18), end: sceneEnd });
+      blips.forEach(function (bp, idx) {
+        var bRel = blipBeats[idx] != null ? blipBeats[idx] : (0.4 + idx * 0.65);
+        var bt = visLead(at, bRel);
+        popIn(bp, bt, { scale: 0.78, y: 6, dur: 0.24, ease: "back.out(1.6)" });
+        var ping = bp.querySelector(".me-radar-ping");
+        if (ping) {
+          gsap.set(ping, { opacity: 0.9, scale: 0.85 });
+          tl.to(ping, { opacity: 0, scale: 1.45, duration: 0.55, ease: "power2.out" }, bt + 0.04);
+        }
+        queueSFX("tick", at + bRel, { vol: 0.62 });
+      });
+
+      // Metric chips
+      var metBeats = scheduleBeats(s, dur, metrics.map(function (mt, idx) {
+        var cfg = (m.metrics || [])[idx] || {};
+        return { hint: [cfg.label, cfg.value].filter(Boolean).join(" "), cue: cfg.revealOn || cfg.cue };
+      }), { start: Math.max(0.36, sw.onset + 0.22), end: sceneEnd });
+      metrics.forEach(function (mt, idx) {
+        if (idx === 0 && at === 0) {
+          gsap.set(mt, { opacity: 1, y: 0, scale: 1 });
+          markReveal(mt, 0);
+          return;
+        }
+        var mRel = metBeats[idx] != null ? metBeats[idx] : (0.5 + idx * 0.8);
+        var mAt = visLead(at, mRel);
+        popIn(mt, mAt, { y: 10, scale: 0.94, dur: 0.24, ease: "back.out(1.4)" });
+        q(mt, ".me-count").forEach(function (cn) { countTo(cn, mAt + 0.03, 0.44); });
+        queueSFX("pop", at + mRel, { vol: 0.66 });
+      });
+
+      // Mid-scene escalation (e.g. FBI FLASH alert): crossfade radar to crimson cleanly with GPU opacity
+      var alertPill = el.querySelector(".me-hook-alert-pill");
+      var alertRel = findSpokenOffset(s, stream, [m.alertBadge, "FBI", "flash", "alert"].filter(Boolean).join(" "), m.alertRevealOn, Math.max(0.6, sw.onset + 0.5), sceneEnd);
+      if (alertPill || alertRel !== null) {
+        var aRel = alertRel !== null ? alertRel : Math.min(sceneEnd - 0.5, dur * 0.58);
+        var aAt = visLead(at, aRel);
+        if (alertPill) popIn(alertPill, aAt, { scale: 0.84, y: 6, dur: 0.26, ease: "back.out(1.6)" });
+        tl.to(el.querySelectorAll(".me-radar-wedge-alert, .me-radar-beam-alert, .me-radar-alert-ring"), { opacity: 1, duration: 0.35, ease: "power2.out" }, aAt);
+        tl.to(el.querySelector(".me-radar-alert-glow"), { opacity: 0.34, duration: 0.45, ease: "power2.out" }, aAt);
+        focusPulse(el.querySelector(".me-radar-core"), aAt);
+        queueSFX("thud", at + aRel, { vol: 0.82 });
+      }
+
+      var bottomPill = el.querySelector(".me-hook-bottom");
+      if (bottomPill) {
+        var botRel = spokenOrFallback(s, stream, bottomPill.textContent || "", m.pillRevealOn, Math.min(sceneEnd - 0.25, dur * 0.72), 0.5, sceneEnd);
+        popIn(bottomPill, visLead(at, botRel), { y: 8, scale: 0.92, dur: 0.26, ease: "back.out(1.4)" });
+        queueSFX("ding", at + botRel, { vol: 0.76 });
+      }
+    },
+
     me_core_orbit: function (el, s, at, dur, sw) {
       var m = s.meta || {};
       var stream = buildWordStream(s);
@@ -631,6 +752,9 @@
         var nt = preEnter ? at + 0.22 : visLead(at, nRel);
         popIn(nd, nt, { y: 8, scale: 0.88, dur: 0.26, ease: "back.out(1.5)" });
         if (preEnter) focusPulse(nd, visLead(at, nRel));
+        if (dur - (nt - at) > 1.8) {
+          tl.to(nd, { y: k % 2 === 0 ? -4 : 4, duration: 1.5, yoyo: true, repeat: Math.max(1, Math.floor((dur - (nt - at)) / 1.6)), ease: "sine.inOut" }, nt + 0.4);
+        }
         queueSFX("pop", at + nRel, { vol: 0.7 });
       });
 
@@ -639,7 +763,7 @@
         var arrowRel = payoffMatched !== null ? payoffMatched : payoffTime;
         var clampedArrowRel = Math.min(arrowRel, sceneEnd);
         var atArrow = visLead(at, clampedArrowRel, 0.08);
-        drawPaths(q(arrowWrap, ".me-draw-path"), atArrow, { dur: 0.42 });
+        drawPaths(q(arrowWrap, ".me-draw-path"), atArrow, { dur: 0.42, repeatWindow: Math.max(0, dur - clampedArrowRel) });
         popIn(arrowWrap.querySelector(".me-orbit-arrow-label"), atArrow + 0.08, { scale: 0.9, dur: 0.26 });
         queueSFX("swipe", at + clampedArrowRel, { vol: 0.72 });
       }
@@ -1014,6 +1138,11 @@
         focusPulse(hl, visLead(at, hlRel));
         queueSFX("pop", at + hlRel, { vol: 0.76 });
       }
+      var browserDots = q(el, ".me-browser-win .me-win-dot");
+      if (browserDots.length && sw.endRel - sw.onset > 1.8) {
+        var liveDot = browserDots[browserDots.length - 1];
+        tl.to(liveDot, { scale: 1.35, opacity: 0.55, duration: 0.65, yoyo: true, repeat: 3, ease: "sine.inOut" }, at + sw.onset + 0.4);
+      }
       pts.forEach(function (pt, idx) {
         var pRel = beats[1 + idx] != null ? beats[1 + idx] : (0.55 + idx * 0.24);
         popIn(pt, visLead(at, pRel), { y: 8, dur: 0.26 });
@@ -1067,7 +1196,7 @@
           var preEnter = idx === 0 && minPipeBeat > 2.0;
           var nt = preEnter ? at + 0.2 : visLead(at, nRel);
           popIn(nd, nt, { y: 10, scale: 0.95, dur: 0.28 });
-          if (idx > 0 && arrows[idx - 1]) drawPaths([arrows[idx - 1]], Math.max(at + 0.04, nt - 0.14), { dur: 0.3 });
+          if (idx > 0 && arrows[idx - 1]) drawPaths([arrows[idx - 1]], Math.max(at + 0.04, nt - 0.14), { dur: 0.3, repeatWindow: Math.max(0, dur - (nt - at)) });
           if (preEnter) focusPulse(nd, visLead(at, nRel));
           queueSFX(nd.classList.contains("is-active") ? "ding" : "pop", at + nRel, { vol: 0.72 });
         });
@@ -1312,6 +1441,15 @@
           tiles.forEach(function (bt, idx) {
             popIn(bt, visLead(at, sw.onset) + 0.04 + idx * tileStep, { scale: 0.7, dur: 0.2, ease: "back.out(1.4)" });
           });
+          if (tiles.length && sceneEnd - brkRel > 1.6) {
+            var waveStart = at + brkRel + 0.35;
+            tiles.forEach(function (bt, idx) {
+              var wt = waveStart + idx * 0.055;
+              if (wt + 0.36 < at + sceneEnd) {
+                tl.to(bt, { scaleY: 1.12, duration: 0.14, yoyo: true, repeat: 1, ease: "sine.inOut" }, wt);
+              }
+            });
+          }
           popIn(el.querySelector(".me-bus-bracket"), visLead(at, brkRel), { y: 6, dur: 0.26 });
           queueSFX("pop", at + brkRel, { vol: 0.68 });
 
@@ -1343,7 +1481,11 @@
       queueSFX("whoosh", Math.max(at + 0.08, at + tgtRel - 0.14), { vol: 0.64 });
       popIn(el.querySelector(".me-prompt-box"), tgtAt, { scale: 0.93, dur: 0.3, ease: "back.out(1.3)" });
       q(el, ".me-amber-cell").forEach(function (ac, idx) {
-        popIn(ac, tgtAt + 0.05 + idx * 0.025, { scale: 0.65, dur: 0.2, ease: "back.out(1.5)" });
+        var acAt = tgtAt + 0.05 + idx * 0.025;
+        popIn(ac, acAt, { scale: 0.65, dur: 0.2, ease: "back.out(1.5)" });
+        if (tgtRel + 0.9 < sceneEnd) {
+          tl.to(ac, { scale: 1.09, duration: 0.16, yoyo: true, repeat: 1, ease: "sine.inOut" }, acAt + 0.45 + idx * 0.02);
+        }
       });
       queueSFX("pop", at + tgtRel, { vol: 0.78 });
       animateBottomPill(el, s, at, dur, tgtRel + 0.35);
@@ -1360,9 +1502,18 @@
 
       popIn(el.querySelector(".me-eyebrow"), at, { y: 8, dur: 0.22 });
       var axis = el.querySelector(".me-tl-axis");
-      if (axis) {
-        gsap.set(axis, { scaleX: 0, transformOrigin: "left center" });
-        tl.to(axis, { scaleX: 1, duration: 0.42, ease: "power2.out" }, visLead(at, sw.onset, 0.03));
+      var axisLine = el.querySelector(".me-tl-line") || axis;
+      if (axisLine) {
+        gsap.set(axisLine, { scaleX: 0, transformOrigin: "left center" });
+        tl.to(axisLine, { scaleX: 1, duration: 0.42, ease: "power2.out" }, visLead(at, sw.onset, 0.03));
+      }
+      var beacon = el.querySelector(".me-tl-beacon");
+      var dotCenters = nodes.map(function (nd) {
+        var dotEl = nd.querySelector(".me-tl-dot");
+        return nd.offsetLeft + (dotEl ? dotEl.offsetLeft + dotEl.offsetWidth * 0.5 : nd.offsetWidth * 0.5);
+      });
+      if (beacon) {
+        gsap.set(beacon, { opacity: 0, x: dotCenters.length ? dotCenters[0] : 0 });
       }
       var minTlBeat = earliestBeat(beats);
       nodes.forEach(function (nd, idx) {
@@ -1371,6 +1522,15 @@
         var preEnter = idx === 0 && minTlBeat > 2.0;
         var nt = preEnter ? at + 0.18 : visLead(at, nRel);
         popIn(nd, nt, { y: 10, scale: 0.92, dur: 0.28 });
+        if (beacon && dotCenters.length) {
+          var targetX = dotCenters[idx];
+          if (idx === 0) tl.set(beacon, { opacity: 1, x: targetX }, nt);
+          else tl.to(beacon, { x: targetX, duration: 0.34, ease: "power2.inOut" }, Math.max(at + 0.1, nt - 0.18));
+        }
+        var dot = nd.querySelector(".me-tl-dot");
+        if (dot) {
+          tl.to(dot, { scale: 1.32, duration: 0.16, yoyo: true, repeat: 1, ease: "power2.out" }, nt + 0.06);
+        }
         if (preEnter) focusPulse(nd, visLead(at, nRel));
         queueSFX(cfg.active ? "ding" : "pop", at + nRel, { vol: 0.72 });
       });
@@ -1440,8 +1600,8 @@
     if (dur < 4.5) return;
     var glows = q(el, ".me-orbit-glow");
     if (glows.length) {
-      var breathDur = Math.max(0.8, (sw.endRel - sw.onset - 0.5) * 0.5);
-      tl.to(glows, { opacity: 0.32, scale: 1.06, duration: breathDur, yoyo: true, repeat: 1, ease: "sine.inOut" }, at + sw.onset + 0.5);
+      var breathDur = Math.max(0.9, (dur - sw.onset - 0.3) * 0.5);
+      tl.to(glows, { opacity: 0.34, scale: 1.07, duration: breathDur, yoyo: true, repeat: 1, ease: "sine.inOut" }, at + sw.onset + 0.4);
     }
     var spotlightItems = q(el, ".me-schema-row, .me-pipe-node, .me-score-row, .me-tier-row, .me-gate-box");
     if (spotlightItems.length >= 2 && dur >= 5.2) {
@@ -1474,17 +1634,18 @@
     if (i === 0) {
       gsap.set(el, { autoAlpha: 1 });
     } else {
+      var enterAt = Math.max(0, at - 0.04);
       gsap.set(el, { autoAlpha: 0 });
-      tl.set(el, { autoAlpha: 1 }, at);
+      tl.set(el, { autoAlpha: 1 }, enterAt);
       if (scIn) {
-        gsap.set(scIn, { scale: 0.99, opacity: 0.92 });
-        tl.to(scIn, { scale: 1, opacity: 1, duration: 0.22, ease: "power3.out" }, at);
+        gsap.set(scIn, { scale: 0.99, y: 8, opacity: 0 });
+        tl.to(scIn, { scale: 1, y: 0, opacity: 1, duration: 0.26, ease: "power3.out" }, enterAt);
       }
       // Subtle transition whoosh aligned to voiceover onset (deduped if scene opens with a louder cue)
       queueSFX("whoosh", at + Math.min(0.16, sw.onset), { vol: 0.44 });
     }
     if (i < SCENES.length - 1) {
-      tl.set(el, { autoAlpha: 0 }, at + dur);
+      tl.set(el, { autoAlpha: 0 }, at + dur + 0.22);
     }
 
     var key = ANIM[s.type] ? s.type : (FALLBACK_MAP[s.type] || "me_title");
@@ -1492,9 +1653,8 @@
     addMidSceneLife(el, s, at, dur, sw);
 
     if (i < SCENES.length - 1 && dur > 1.0 && scIn) {
-      var exitStart = clamp(sw.endRel, dur - 0.14, dur - 0.08);
-      var exitDur = Math.max(0.08, dur - exitStart);
-      tl.to(scIn, { opacity: 0.08, scale: 1.01, duration: exitDur, ease: "power1.in" }, at + exitStart);
+      var exitStart = Math.max(0.2, dur - 0.04);
+      tl.to(scIn, { opacity: 0, scale: 1.012, y: -6, duration: 0.24, ease: "power2.inOut" }, at + exitStart);
     }
   });
 

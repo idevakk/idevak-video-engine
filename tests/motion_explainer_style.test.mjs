@@ -455,6 +455,38 @@ function motionExplainerSample(slug, extra = {}) {
         narration: 'Thanks for watching.',
         meta: { channel: '@iDevak', cta: 'Subscribe', color: 'emerald' },
       },
+      {
+        id: 's013',
+        type: 'me_threat_hook',
+        act: 'intro',
+        eyebrow: 'THREAT HOOK',
+        headline: 'Live Agent Radar',
+        subline: 'Split terminal feed and sweeping tactical radar.',
+        narration: 'In July a free AI tool appeared before an urgent FBI flash alert.',
+        meta: {
+          badge: 'GITHUB DROP',
+          alertBadge: 'FBI FLASH',
+          alertRevealOn: 'FBI',
+          color: 'blue',
+          alertColor: 'red',
+          coreLabel: 'ARTEX',
+          coreSub: 'PORT :8787',
+          feed: [
+            { text: 'git clone artex && docker compose up', kind: 'cmd' },
+            { text: 'ALERT: FBI FLASH issued', kind: 'alert', revealOn: 'FBI' },
+          ],
+          metrics: [
+            { label: 'COST', value: '$0', color: 'blue' },
+            { label: 'FORKS', value: '12000+', color: 'amber', revealOn: 'tool' },
+            { label: 'ACCESS', value: '<3 HRS', color: 'red', revealOn: 'alert' },
+          ],
+          blips: [
+            { label: 'nmap', icon: 'terminal', color: 'blue', revealOn: 'free' },
+            { label: 'sqlmap', icon: 'code', color: 'amber', revealOn: 'AI' },
+          ],
+          bottomPill: 'FREE REPO TO FLASH ALERT',
+        },
+      },
     ],
     ...extra,
   };

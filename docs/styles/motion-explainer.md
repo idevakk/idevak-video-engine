@@ -25,11 +25,12 @@ Dedicated, self-contained preset located in `engine/presets/motion-explainer/`, 
 
 ## 2. Dedicated Motion Explainer Scene Types (`me_*`)
 
-Use these 13 dedicated scene types when authoring a `motion-explainer` video:
+Use these 14 dedicated scene types when authoring a `motion-explainer` video:
 
 | Scene Type | Visual Pattern | Key `meta` Fields |
 |---|---|---|
 | `me_title` | Kinetic hero title with real brand/org logos (`logo`/`logos`), optional screenshot preview (`image`), faint watermark, highlighted phrase pill, and bottom tag pills | `badge`, `logo`, `logos: [{ src, name, background }]`, `logoBackground`, `image`, `watermark`, `highlight`, `showCore` (opt-in only), `color`, `pills` |
+| `me_threat_hook` | Bespoke split-stage opening hook pairing a live animated CLI/telemetry feed + metric chips on the left with a sweeping tactical radar, rotating orbital rings, perimeter ping blips, and mid-scene escalation alert on the right | `badge`, `alertBadge`, `alertRevealOn`, `logo`, `logos`, `logoBackground`, `coreLabel`, `coreSub`, `coreIcon`, `color`, `alertColor`, `feed: [{ text, kind, color, revealOn }]`, `metrics: [{ label, value, color, revealOn }]`, `blips: [{ label, icon, color, revealOn }]`, `bottomPill` |
 | `me_core_orbit` | Brand logo hub, screenshot, semantic module hub (`coreLabel`), or opt-in weights cube (`showCube`) inside dual concentric orbital rings with medallions, Bezier flow dot, and side target hub/bar/modal/screenshot | `topPill`, `bottomPill`, `coreLabel`, `coreLogo`, `coreBackground`, `coreIcon`, `showCube`, `image`, `watermark`, `color`, `orbitNodes`, `arrowLabel`, `arrowColor`, `targetLabel`, `targetSub`, `targetLogo`, `targetImage`, `targetIcon`, `showTargetCube`, `targetBar`, `modal`, `memoryDeck` |
 | `me_bar_compare` | Vertical gradient bars, grouped model panels, horizontal caliper latency race bars (`orientation: "horizontal"` + `paperTable`), or benchmark score matrix (`scoreRows` + `contextMeter`) | `header`, `logo`, `badge`, `orientation`, `heroDelta`, `heroUnit`, `paperTable`, `bracketLabel`, `thresholdPct`, `thresholdLabel`, `bottomPill`, `bars`, `groups`, `scoreRows`, `contextMeter` |
 | `me_line_chart` | Multi-series SVG slope/line chart (`SIM` vs `no SIM`) with horizontal gridlines, Y-axis ticks, animated stroke draw, endpoint dots, and inline series labels | `header`, `yLabel`, `yMin`, `yMax`, `badge`, `bottomPill`, `series: [{ label, color, active, points: [{ y, label }] }]` |

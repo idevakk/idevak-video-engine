@@ -81,6 +81,53 @@ function isoCubeSvg(pal, { icon = "lock", size = 230, dashed = false, platform =
   </svg>`;
 }
 
+function threatRadarSvg(pal = ME_PALETTE.blue, alertPal = ME_PALETTE.red, size = 460) {
+  const c = size / 2;
+  const r1 = size * 0.44;
+  const r2 = size * 0.34;
+  const r3 = size * 0.22;
+  // Conic-like radar sweep sector (from -90deg to -32deg around center)
+  const a0 = (-90 * Math.PI) / 180;
+  const a1 = (-30 * Math.PI) / 180;
+  const x0 = (c + Math.cos(a0) * r1).toFixed(1);
+  const y0 = (c + Math.sin(a0) * r1).toFixed(1);
+  const x1 = (c + Math.cos(a1) * r1).toFixed(1);
+  const y1 = (c + Math.sin(a1) * r1).toFixed(1);
+  const wedge = `M ${c} ${c} L ${x0} ${y0} A ${r1} ${r1} 0 0 1 ${x1} ${y1} Z`;
+
+  return `<svg class="me-radar-svg" viewBox="0 0 ${size} ${size}" aria-hidden="true">
+    <defs>
+      <radialGradient id="me-radar-grad" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="${pal.stroke}" stop-opacity="0.24"/>
+        <stop offset="100%" stop-color="${pal.stroke}" stop-opacity="0.02"/>
+      </radialGradient>
+      <linearGradient id="me-sweep-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${pal.stroke}" stop-opacity="0.42"/>
+        <stop offset="100%" stop-color="${pal.stroke}" stop-opacity="0.03"/>
+      </linearGradient>
+      <linearGradient id="me-sweep-alert-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="${alertPal.stroke}" stop-opacity="0.52"/>
+        <stop offset="100%" stop-color="${alertPal.stroke}" stop-opacity="0.05"/>
+      </linearGradient>
+    </defs>
+    <circle cx="${c}" cy="${c}" r="${r1}" fill="url(#me-radar-grad)" stroke="rgba(255,255,255,0.12)" stroke-width="1.4"/>
+    <circle cx="${c}" cy="${c}" r="${r2}" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="1.2" stroke-dasharray="4 8"/>
+    <circle cx="${c}" cy="${c}" r="${r3}" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="1.2"/>
+    <line x1="${c}" y1="${c - r1}" x2="${c}" y2="${c + r1}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
+    <line x1="${c - r1}" y1="${c}" x2="${c + r1}" y2="${c}" stroke="rgba(255,255,255,0.07)" stroke-width="1"/>
+    <g class="me-radar-sweep">
+      <circle cx="${c}" cy="${c}" r="${r1}" fill="none" stroke="none"/>
+      <path class="me-radar-wedge-base" d="${wedge}" fill="url(#me-sweep-grad)"/>
+      <path class="me-radar-wedge-alert" d="${wedge}" fill="url(#me-sweep-alert-grad)" opacity="0"/>
+      <line class="me-radar-beam" x1="${c}" y1="${c}" x2="${x1}" y2="${y1}" stroke="${pal.text}" stroke-width="2.4" stroke-linecap="round"/>
+      <line class="me-radar-beam-alert" x1="${c}" y1="${c}" x2="${x1}" y2="${y1}" stroke="${alertPal.text}" stroke-width="2.8" stroke-linecap="round" opacity="0"/>
+    </g>
+    <circle class="me-ring-arc" cx="${c}" cy="${c}" r="${r1}" fill="none" stroke="${pal.stroke}" stroke-width="4.4" stroke-linecap="round" stroke-dasharray="${(r1 * 1.35).toFixed(1)} ${(r1 * 0.72).toFixed(1)} ${(r1 * 1.1).toFixed(1)} ${(r1 * 0.85).toFixed(1)}"/>
+    <circle class="me-ring-inner" cx="${c}" cy="${c}" r="${r2}" fill="none" stroke="${pal.text}" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="${(r2 * 1.6).toFixed(1)} ${(r2 * 2.1).toFixed(1)}"/>
+    <circle class="me-radar-alert-ring" cx="${c}" cy="${c}" r="${r1 + 8}" fill="none" stroke="${alertPal.stroke}" stroke-width="3" stroke-dasharray="18 12" opacity="0"/>
+  </svg>`;
+}
+
 function orbitRingSvg(pal, size = 440, innerColor = ME_PALETTE.orange) {
   const c = size / 2;
   const rOuter = size * 0.44;
@@ -251,6 +298,81 @@ function buildRenderers({ stageAsset }) {
           ${s.subline ? `<p class="me-hero-sub">${esc(s.subline)}</p>` : ""}
           ${coreHtml}
           ${pills ? `<div class="me-title-pills">${pills}</div>` : ""}
+        </div>
+      </div>`;
+    },
+
+    me_threat_hook: (s) => {
+      const m = s.meta || {};
+      const pal = resolveColor(m.color, "blue");
+      const alertPal = resolveColor(m.alertColor, "red");
+      const feedRows = (m.feed || []).map((row, idx) => {
+        const obj = typeof row === "string" ? { text: row } : row;
+        const kind = obj.kind || (idx === (m.feed || []).length - 1 && m.alertBadge ? "alert" : "cmd");
+        const rp = resolveColor(obj.color, kind === "alert" ? (m.alertColor || "red") : (m.color || "blue"));
+        return `<div class="me-hook-feed-row is-${esc(kind)}" data-idx="${idx}">
+          <span class="me-hook-prompt" style="color:${rp.text}">${kind === "alert" ? "!" : "$"}</span>
+          <span class="me-hook-line-txt">${esc(obj.text)}</span>
+          ${idx === 0 ? '<span class="me-editor-caret"></span>' : ""}
+        </div>`;
+      }).join("");
+
+      const metricsHtml = (m.metrics || []).map((met, idx) => {
+        const mp = resolveColor(met.color, m.color || "blue");
+        return `<div class="me-hook-metric" data-idx="${idx}" style="border-color:${mp.stroke}55">
+          <div class="me-hook-metric-val" style="color:${mp.text}">${countSpan(met.value)}</div>
+          <div class="me-hook-metric-lbl">${esc(met.label)}</div>
+        </div>`;
+      }).join("");
+
+      const blipPos = [
+        "top:10%; left:-6%;",
+        "top:12%; right:-8%;",
+        "bottom:14%; left:-6%;",
+        "bottom:14%; right:-8%;",
+      ];
+      const blipsHtml = (m.blips || []).slice(0, 4).map((bp, idx) => {
+        const obj = typeof bp === "string" ? { label: bp } : bp;
+        const bpal = resolveColor(obj.color, m.color || "blue");
+        return `<div class="me-radar-blip" data-idx="${idx}" style="${blipPos[idx]} border-color:${bpal.stroke}99">
+          <span class="me-radar-ping" style="border-color:${bpal.stroke}"></span>
+          <span class="me-node-medallion" style="color:${bpal.text}">${meIcon(obj.icon || "terminal", bpal.text, 16)}</span>
+          <span>${esc(obj.label)}</span>
+        </div>`;
+      }).join("");
+
+      const logoStrip = renderTopLogos(m, m.badge || "", m.color || "blue");
+      const alertPill = m.alertBadge
+        ? `<div class="me-hook-alert-pill">${renderPill(m.alertBadge, m.alertColor || "red", { mono: true, icon: "shield" })}</div>`
+        : "";
+
+      return `<div class="me-stage me-stage-hook">
+        ${renderEyebrow(s)}
+        <div class="me-hook-grid">
+          <div class="me-hook-left">
+            <div class="me-hook-badges">
+              ${logoStrip}
+              ${alertPill}
+            </div>
+            <h1 class="me-hook-headline">${formatHeroHeadline(s.headline)}</h1>
+            ${s.subline ? `<p class="me-hook-sub">${esc(s.subline)}</p>` : ""}
+            ${feedRows ? `<div class="me-hook-feed">${feedRows}</div>` : ""}
+            ${metricsHtml ? `<div class="me-hook-metrics">${metricsHtml}</div>` : ""}
+          </div>
+          <div class="me-hook-right">
+            <div class="me-radar-stage">
+              <div class="me-orbit-glow" style="background:${pal.stroke}"></div>
+              <div class="me-radar-alert-glow" style="background:${alertPal.stroke}"></div>
+              ${threatRadarSvg(pal, alertPal, 460)}
+              <div class="me-radar-core" style="border-color:${pal.stroke}">
+                ${m.logo ? `<img src="${esc(stageAsset(m.logo))}" alt=""/>` : meIcon(m.coreIcon || "terminal", pal.text, 34)}
+                <div class="me-radar-core-title">${esc(m.coreLabel || "ARTEX")}</div>
+                ${m.coreSub ? `<div class="me-radar-core-sub">${esc(m.coreSub)}</div>` : ""}
+              </div>
+              ${blipsHtml}
+            </div>
+            ${m.bottomPill ? `<div class="me-hook-bottom">${renderPill(m.bottomPill, m.alertColor || m.color || "red", { mono: true })}</div>` : ""}
+          </div>
         </div>
       </div>`;
     },
@@ -661,7 +783,7 @@ function buildRenderers({ stageAsset }) {
 
       const miniTerm = m.miniTerminal !== false ? `<div class="me-mini-term">
         <div style="display:flex;gap:6px"><span class="me-win-dot" style="width:8px;height:8px"></span><span class="me-win-dot" style="width:8px;height:8px"></span><span class="me-win-dot" style="width:8px;height:8px"></span></div>
-        <div><span style="color:${pal.text}">&gt;</span> harness-eval --run</div>
+        <div style="display:flex;align-items:center;gap:6px"><span style="color:${pal.text}">&gt;</span><span>harness-eval --run</span><span class="me-editor-caret" style="height:15px"></span></div>
       </div>` : "";
 
       return `<div class="me-stage me-stage-split">
@@ -1224,7 +1346,7 @@ function buildRenderers({ stageAsset }) {
       return `<div class="me-stage me-stage-timeline">
         ${renderEyebrow(s)}
         <div class="me-tl-wrap">
-          <div class="me-tl-axis">${nodesHtml}</div>
+          <div class="me-tl-axis"><div class="me-tl-line"></div><div class="me-tl-beacon"></div>${nodesHtml}</div>
         </div>
         ${m.bottomPill ? `<div class="me-bottom-pill">${renderPill(m.bottomPill, m.color || "emerald", { mono: true })}</div>` : ""}
       </div>`;

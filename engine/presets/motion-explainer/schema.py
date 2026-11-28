@@ -35,6 +35,7 @@ def _validate_logos(meta: dict, where: str, errors: list[str], project_dir: Path
 
 ME_TYPES = {
     "me_title",
+    "me_threat_hook",
     "me_core_orbit",
     "me_bar_compare",
     "me_line_chart",
@@ -167,6 +168,49 @@ def validate_motion_explainer_scene(scene: dict, i: int, acts: dict, errors: lis
                 _validate_cue(p, f"{where}.meta.pills[{k}]")
             elif not isinstance(p, str):
                 errors.append(f"{where}.meta.pills[{k}]: must be string or object")
+
+    elif stype == "me_threat_hook":
+        _s(meta, "badge", f"{where}.meta", errors)
+        _s(meta, "alertBadge", f"{where}.meta", errors)
+        _s(meta, "alertSub", f"{where}.meta", errors)
+        _s(meta, "coreLabel", f"{where}.meta", errors)
+        _s(meta, "coreSub", f"{where}.meta", errors)
+        _s(meta, "coreIcon", f"{where}.meta", errors)
+        _s(meta, "bottomPill", f"{where}.meta", errors)
+        _color(meta, "color", f"{where}.meta", errors)
+        _color(meta, "alertColor", f"{where}.meta", errors)
+        _check_asset_exists(_s(meta, "logo", f"{where}.meta", errors), f"{where}.meta.logo", errors, project_dir)
+        _validate_logos(meta, f"{where}.meta", errors, project_dir)
+        if "alertRevealOn" in meta and meta["alertRevealOn"] is not None:
+            if isinstance(meta["alertRevealOn"], bool) or not isinstance(meta["alertRevealOn"], (str, int, float)):
+                errors.append(f"{where}.meta.alertRevealOn: must be a string or number")
+        for k, row in enumerate(_list(meta, "feed", f"{where}.meta", errors, hi=6)):
+            fw = f"{where}.meta.feed[{k}]"
+            if isinstance(row, dict):
+                _s(row, "text", fw, errors, required=True)
+                _s(row, "kind", fw, errors)
+                _color(row, "color", fw, errors)
+                _validate_cue(row, fw)
+            elif not isinstance(row, str):
+                errors.append(f"{fw}: must be string or object")
+        for k, met in enumerate(_list(meta, "metrics", f"{where}.meta", errors, hi=4)):
+            mw = f"{where}.meta.metrics[{k}]"
+            if isinstance(met, dict):
+                _s(met, "label", mw, errors, required=True)
+                _s(met, "value", mw, errors, required=True)
+                _color(met, "color", mw, errors)
+                _validate_cue(met, mw)
+            else:
+                errors.append(f"{mw}: must be an object")
+        for k, bp in enumerate(_list(meta, "blips", f"{where}.meta", errors, hi=6)):
+            bw = f"{where}.meta.blips[{k}]"
+            if isinstance(bp, dict):
+                _s(bp, "label", bw, errors, required=True)
+                _s(bp, "icon", bw, errors)
+                _color(bp, "color", bw, errors)
+                _validate_cue(bp, bw)
+            elif not isinstance(bp, str):
+                errors.append(f"{bw}: must be string or object")
 
     elif stype == "me_core_orbit":
         _s(meta, "topPill", f"{where}.meta", errors)

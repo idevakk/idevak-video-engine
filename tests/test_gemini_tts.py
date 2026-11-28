@@ -234,6 +234,137 @@ class TestGeminiTts(unittest.TestCase):
             self.assertIn("Aoede", msg)
             self.assertIn("Ask the user how to proceed", msg)
 
+    def test_long_script_chunks_cleanly_at_paragraphs(self) -> None:
+        para = "Alpha beta gamma delta epsilon. " * 10
+        long_text = "\n\n".join([para.strip(), para.strip(), para.strip(), para.strip()])
+        chunks = generate_tts._chunk_script(long_text, max_chars=700)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c) <= 700 for c in chunks))
+
+    def test_generate_voiceover_joins_multiple_wav_chunks_cleanly(self) -> None:
+        import wave
+
+        def make_wav(pcm: bytes, rate: int = 24000) -> bytes:
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(rate)
+                wf.writeframes(pcm)
+            return buf.getvalue()
+
+        call_count = 0
+
+        class FakeModels:
+            def generate_content(self, *, model, contents, config):
+                nonlocal call_count
+                call_count += 1
+                pcm = b"\x01\x00" * 10 if call_count == 1 else b"\x02\x00" * 10
+                part = types.SimpleNamespace(
+                    inline_data=types.SimpleNamespace(data=make_wav(pcm), mime_type="audio/wav"),
+                    text=None,
+                )
+                return types.SimpleNamespace(
+                    candidates=[types.SimpleNamespace(content=types.SimpleNamespace(parts=[part]))]
+                )
+
+        class FakeClient:
+            def __init__(self, *, api_key: str, http_options=None) -> None:
+                self.models = FakeModels()
+
+        fake_types = types.ModuleType("google.genai.types")
+        fake_types.HttpOptions = lambda **kw: kw
+        fake_types.Content = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.Part = types.SimpleNamespace(from_text=lambda text: types.SimpleNamespace(text=text))
+        fake_types.GenerateContentConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.SpeechConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.VoiceConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.PrebuiltVoiceConfig = lambda **kw: types.SimpleNamespace(**kw)
+
+        fake_genai = types.ModuleType("google.genai")
+        fake_genai.Client = FakeClient
+        fake_genai.types = fake_types
+
+        fake_google = types.ModuleType("google")
+        fake_google.genai = fake_genai
+
+        para = "Alpha beta gamma delta. " * 20
+        script = f"{para.strip()}\n\n{para.strip()}"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = Path(tmp) / "voiceover.wav"
+            with mock.patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types}):
+                result = generate_tts.generate_voiceover(script, out_wav, api_key="test-key")
+            self.assertEqual(call_count, 2)
+            with wave.open(str(result), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getsampwidth(), 2)
+                self.assertEqual(wf.getframerate(), 24000)
+                # 10 + 0.30s * 24000 + 10 = 7220 frames
+                self.assertEqual(wf.getnframes(), 7220)
+
+    def test_retries_transient_connection_reset_and_uses_chunk_cache(self) -> None:
+        attempts = 0
+
+        class FlakyModels:
+            def generate_content(self, *, model, contents, config):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise ConnectionResetError("[WinError 10054] An existing connection was forcibly closed by the remote host")
+                part = types.SimpleNamespace(
+                    inline_data=types.SimpleNamespace(data=b"\x01\x02\x03\x04", mime_type="audio/L16;rate=24000"),
+                    text=None,
+                )
+                return types.SimpleNamespace(
+                    candidates=[types.SimpleNamespace(content=types.SimpleNamespace(parts=[part]))]
+                )
+
+        class FlakyClient:
+            def __init__(self, *, api_key: str, http_options=None) -> None:
+                self.models = FlakyModels()
+
+        fake_types = types.ModuleType("google.genai.types")
+        fake_types.HttpOptions = lambda **kw: kw
+        fake_types.Content = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.Part = types.SimpleNamespace(from_text=lambda text: types.SimpleNamespace(text=text))
+        fake_types.GenerateContentConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.SpeechConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.VoiceConfig = lambda **kw: types.SimpleNamespace(**kw)
+        fake_types.PrebuiltVoiceConfig = lambda **kw: types.SimpleNamespace(**kw)
+
+        fake_genai = types.ModuleType("google.genai")
+        fake_genai.Client = FlakyClient
+        fake_genai.types = fake_types
+
+        fake_google = types.ModuleType("google")
+        fake_google.genai = fake_genai
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            out_wav = tmp_path / "voiceover.wav"
+            cache_dir = tmp_path / "cache"
+            with mock.patch.dict(sys.modules, {"google": fake_google, "google.genai": fake_genai, "google.genai.types": fake_types}):
+                generate_tts.generate_voiceover(
+                    "Short test.",
+                    out_wav,
+                    api_key="test-key",
+                    cache_dir=cache_dir,
+                    max_retries=2,
+                    retry_base_delay=0.0,
+                )
+                self.assertEqual(attempts, 2)
+                # Second invocation hits disk cache without another API call
+                generate_tts.generate_voiceover(
+                    "Short test.",
+                    out_wav,
+                    api_key="test-key",
+                    cache_dir=cache_dir,
+                    max_retries=2,
+                    retry_base_delay=0.0,
+                )
+                self.assertEqual(attempts, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

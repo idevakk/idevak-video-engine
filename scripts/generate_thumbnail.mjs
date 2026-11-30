@@ -20,6 +20,135 @@ import {
   resolveProjectDir,
 } from "../engine/workspace.mjs";
 
+/**
+ * Downscale a 2x PNG buffer to 1x (target width x height) using bilinear sampling.
+ * Uses only Node built-ins (zlib + Buffer) - no external dependencies.
+ * Only called when sharp is unavailable.
+ * @param {Buffer} pngBuf - Input PNG buffer at 2x resolution (2*w x 2*h)
+ * @param {number} targetW - Desired output width in pixels
+ * @param {number} targetH - Desired output height in pixels
+ * @returns {Promise<Buffer>} PNG buffer at targetW x targetH
+ */
+async function downscalePng2x(pngBuf, targetW, targetH) {
+  const zlib = await import("node:zlib");
+  const { promisify } = await import("node:util");
+  const inflateRaw = promisify(zlib.default.inflateRaw);
+  const deflate = promisify(zlib.default.deflate);
+
+  // Parse PNG IHDR
+  const srcW = pngBuf.readUInt32BE(16);
+  const srcH = pngBuf.readUInt32BE(20);
+  const bitDepth = pngBuf[24];
+  const colorType = pngBuf[25];
+  // Only handle 8-bit RGBA (colorType 6) or RGB (colorType 2)
+  const channels = colorType === 6 ? 4 : 3;
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    // Cannot downscale - return as-is
+    return pngBuf;
+  }
+
+  // Collect IDAT chunks
+  const idatChunks = [];
+  let pos = 8;
+  while (pos < pngBuf.length - 4) {
+    const len = pngBuf.readUInt32BE(pos);
+    const type = pngBuf.slice(pos + 4, pos + 8).toString("ascii");
+    if (type === "IDAT") {
+      idatChunks.push(pngBuf.slice(pos + 8, pos + 8 + len));
+    }
+    if (type === "IEND") break;
+    pos += 12 + len;
+  }
+  const compressed = Buffer.concat(idatChunks);
+  const raw = await inflateRaw(compressed);
+
+  // Reconstruct scanlines (each row has a 1-byte filter prefix)
+  const stride = srcW * channels;
+  const rows = [];
+  for (let y = 0; y < srcH; y++) {
+    const rowStart = y * (stride + 1);
+    const filter = raw[rowStart];
+    const scanline = new Uint8Array(raw.slice(rowStart + 1, rowStart + 1 + stride));
+    if (filter === 1) { // Sub filter
+      for (let x = channels; x < stride; x++) scanline[x] = (scanline[x] + scanline[x - channels]) & 0xff;
+    } else if (filter === 2 && rows.length > 0) { // Up filter
+      const prev = rows[rows.length - 1];
+      for (let x = 0; x < stride; x++) scanline[x] = (scanline[x] + prev[x]) & 0xff;
+    } else if (filter === 4 && rows.length > 0) { // Paeth filter
+      const prev = rows[rows.length - 1];
+      for (let x = 0; x < stride; x++) {
+        const a = x >= channels ? scanline[x - channels] : 0;
+        const b = prev[x];
+        const c = x >= channels ? prev[x - channels] : 0;
+        const p = a + b - c;
+        const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        scanline[x] = (scanline[x] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+      }
+    }
+    rows.push(scanline);
+  }
+
+  // Bilinear downscale to targetW x targetH
+  const outStride = targetW * channels;
+  const outRows = [];
+  const scaleX = srcW / targetW;
+  const scaleY = srcH / targetH;
+  for (let y = 0; y < targetH; y++) {
+    const fy = (y + 0.5) * scaleY - 0.5;
+    const y0 = Math.max(0, Math.floor(fy));
+    const y1 = Math.min(srcH - 1, y0 + 1);
+    const dy = fy - y0;
+    const row0 = rows[y0];
+    const row1 = rows[y1];
+    const outRow = new Uint8Array(outStride);
+    for (let x = 0; x < targetW; x++) {
+      const fx = (x + 0.5) * scaleX - 0.5;
+      const x0 = Math.max(0, Math.floor(fx));
+      const x1 = Math.min(srcW - 1, x0 + 1);
+      const dx = fx - x0;
+      const i00 = x0 * channels, i10 = x1 * channels;
+      const oi = x * channels;
+      for (let c = 0; c < channels; c++) {
+        const v = (row0[i00 + c] * (1 - dx) + row0[i10 + c] * dx) * (1 - dy)
+                + (row1[i00 + c] * (1 - dx) + row1[i10 + c] * dx) * dy;
+        outRow[oi + c] = Math.round(v);
+      }
+    }
+    outRows.push(outRow);
+  }
+
+  // Build output PNG
+  function crc32(buf) {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+      c ^= buf[i];
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function chunk(type, data) {
+    const typeBuf = Buffer.from(type, "ascii");
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+    const crcInput = Buffer.concat([typeBuf, data]);
+    const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE(crc32(crcInput), 0);
+    return Buffer.concat([len, typeBuf, data, crcBuf]);
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(targetW, 0); ihdr.writeUInt32BE(targetH, 4);
+  ihdr[8] = 8; ihdr[9] = colorType; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+
+  const rawOut = Buffer.alloc(targetH * (outStride + 1));
+  for (let y = 0; y < targetH; y++) {
+    rawOut[y * (outStride + 1)] = 0; // None filter
+    outRows[y].forEach((v, i) => { rawOut[y * (outStride + 1) + 1 + i] = v; });
+  }
+  const compressedOut = await deflate(rawOut, { level: 6 });
+
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", compressedOut), chunk("IEND", Buffer.alloc(0))]);
+}
+
 export const THUMB_PALETTES = {
   lime:    { name: "lime",    main: "#a3e635", light: "#d9f99d", dark: "#4d7c0f", deep: "#1a2e05", glow: "rgba(163, 230, 53, 0.72)", text: "#bef264" },
   emerald: { name: "emerald", main: "#22c55e", light: "#86efac", dark: "#15803d", deep: "#052e16", glow: "rgba(34, 197, 94, 0.72)",  text: "#4ade80" },
@@ -357,9 +486,12 @@ function renderCube3dSvg(item, resolvedLogo) {
     .filter(Boolean)
     .join(" ");
 
+  const cubeLabel = String(item.cubeText || item.label || "AI");
+  const cubeFontSize =
+    cubeLabel.length <= 3 ? 62 : cubeLabel.length <= 5 ? 50 : cubeLabel.length <= 8 ? 38 : cubeLabel.length <= 11 ? 30 : 24;
   const logoContent = resolvedLogo
     ? `<image href="${resolvedLogo.dataUri}" x="90" y="138" width="118" height="118" preserveAspectRatio="xMidYMid meet" ${isLoser ? 'opacity="0.78"' : ""} ${imgFilters ? `style="filter:${imgFilters}"` : ""}/>`
-    : `<text x="149" y="210" text-anchor="middle" font-family="Impact, Inter, sans-serif" font-weight="900" font-size="${String(item.cubeText || item.label || "AI").length > 4 ? 38 : 54}" fill="${textColor}" letter-spacing="-1">${esc(item.cubeText || item.label || "AI")}</text>`;
+    : `<text x="149" y="212" text-anchor="middle" font-family="'Bebas Neue', Impact, Inter, sans-serif" font-weight="400" font-size="${cubeFontSize}" fill="${textColor}" letter-spacing="0.5">${esc(cubeLabel)}</text>`;
 
   const cracksOverlay = isCracked
     ? `<g filter="url(#${id}glow)">
@@ -462,7 +594,7 @@ function renderGpuSvg(item) {
     ${item.vramTag ? `
       <g transform="translate(242, 136)">
         <polygon points="10,0 104,0 114,12 114,42 104,52 10,52 0,42 0,12" fill="#0b120e" stroke="${pal.main}" stroke-width="3"/>
-        <text x="57" y="36" text-anchor="middle" font-family="Impact, Inter, sans-serif" font-size="28" fill="${pal.light}">${esc(item.vramTag)}</text>
+        <text x="57" y="36" text-anchor="middle" font-family="'Bebas Neue', Impact, Inter, sans-serif" font-weight="400" font-size="28" fill="${pal.light}">${esc(item.vramTag)}</text>
       </g>
     ` : ""}
   </svg>`;
@@ -528,7 +660,7 @@ function renderRamSvg(item) {
     <rect x="26" y="138" width="142" height="16" rx="2" fill="#eab308" transform="rotate(-4.5 26 138)"/>
     <rect x="184" y="126" width="146" height="16" rx="2" fill="#eab308" transform="rotate(-4.5 184 126)"/>
     ${[0, 1, 2, 3, 4, 5, 6].map((idx) => `<rect x="${44 + idx * 40}" y="${72 - idx * 4.5}" width="28" height="44" rx="4" fill="#181c22" stroke="rgba(255,255,255,0.16)" transform="rotate(-5 ${44 + idx * 40} ${72 - idx * 4.5})"/>`).join("")}
-    <text x="58" y="64" font-family="Impact, Inter, sans-serif" font-size="22" fill="#090c10" transform="rotate(-5 58 64)">${esc(item.chipLabel || "DDR5")}</text>
+    <text x="58" y="64" font-family="'Bebas Neue', Impact, Inter, sans-serif" font-weight="400" font-size="22" fill="#090c10" transform="rotate(-5 58 64)">${esc(item.chipLabel || "DDR5")}</text>
   </svg>`;
 }
 
@@ -582,7 +714,7 @@ function renderLaptopSvg(item, resolvedLogos = []) {
       <path d="M242,134 Q306,108 366,64 L366,118 Q306,138 242,134 Z" fill="${pal.main}" opacity="0.28"/>
       <path d="M242,134 Q306,118 366,90" fill="none" stroke="${pal.main}" stroke-width="4" stroke-dasharray="8 6"/>
     `}
-    ${screenTitle ? `<text x="220" y="204" text-anchor="middle" font-family="Impact, Inter, sans-serif" font-size="24" fill="#ffffff">${esc(screenTitle)}</text>` : ""}
+    ${screenTitle ? `<text x="220" y="204" text-anchor="middle" font-family="'Bebas Neue', Impact, Inter, sans-serif" font-weight="400" font-size="24" fill="#ffffff">${esc(screenTitle)}</text>` : ""}
     <!-- Base deck -->
     <polygon points="40,232 400,232 428,262 12,262" fill="#1e2430" stroke="${pal.main}" stroke-width="2.5"/>
     <rect x="176" y="246" width="88" height="10" rx="4" fill="#0f141d"/>
@@ -601,7 +733,7 @@ function renderPhoneSvg(item) {
     <rect x="26" y="14" width="158" height="312" rx="30" fill="#0b0f16" stroke="${pal.main}" stroke-width="4.5" filter="url(#${id}glow)"/>
     <rect x="36" y="24" width="138" height="292" rx="22" fill="#0d1624"/>
     <rect x="80" y="34" width="50" height="12" rx="6" fill="#020408"/>
-    <text x="105" y="176" text-anchor="middle" font-family="Impact, Inter, sans-serif" font-size="52" fill="${pal.light}">${esc(item.screenBig || "AI")}</text>
+    <text x="105" y="176" text-anchor="middle" font-family="'Bebas Neue', Impact, Inter, sans-serif" font-weight="400" font-size="52" fill="${pal.light}">${esc(item.screenBig || "AI")}</text>
     <text x="105" y="212" text-anchor="middle" font-family="Inter, sans-serif" font-weight="700" font-size="16" fill="#e2e8f0">${esc(item.screenSub || "")}</text>
   </svg>`;
 }
@@ -727,6 +859,12 @@ export async function renderThumbnailHtml(rawSpec, projectDir) {
       /url\((assets\/fonts\/[^)]+)\)/g,
       (_, rel) => `url("file://${path.join(ENGINE_ROOT, rel).replace(/\\/g, "/")}")`
     );
+  }
+  // Inject Bebas Neue - ultra-condensed display font (OFL-1.1) for crisp headlines
+  const bebasPath = path.join(ENGINE_ROOT, "assets/fonts/BebasNeue-Regular.ttf");
+  if (fsSync.existsSync(bebasPath)) {
+    const bebasUri = `file://${bebasPath.replace(/\\/g, "/")}`;
+    fontsCss += `\n@font-face {\n  font-family: 'Bebas Neue';\n  font-style: normal;\n  font-weight: 400;\n  src: url("${bebasUri}") format('truetype');\n  font-display: block;\n}\n`;
   }
 
   // Resolve all logo paths up front
@@ -864,8 +1002,10 @@ html, body {
   overflow: hidden;
   background: #000000;
   color: #ffffff;
-  font-family: 'Impact', 'Anton', 'Arial Narrow', 'Inter', sans-serif;
+  font-family: 'Bebas Neue', 'Impact', 'Arial Narrow', 'Inter', sans-serif;
+  font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
 }
 .canvas {
   position: relative;
@@ -921,21 +1061,25 @@ html, body {
   gap: ${isPortrait ? "16px" : "6px"};
 }
 .hl-line1 {
-  font-size: ${isPortrait ? "118px" : "108px"};
+  font-size: ${isPortrait ? "122px" : "114px"};
   line-height: 0.94;
-  font-weight: 900;
-  letter-spacing: -0.015em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: ${isPortrait ? "normal" : "nowrap"};
-  transform: scaleX(0.92);
+  font-family: 'Bebas Neue', 'Impact', 'Arial Narrow', sans-serif;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
 }
 .hl-line2 {
-  font-size: ${isPortrait ? "56px" : "54px"};
+  font-size: ${isPortrait ? "58px" : "56px"};
   line-height: 1.0;
-  font-weight: 900;
-  letter-spacing: 0.01em;
+  font-weight: 400;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  transform: scaleX(0.94);
+  font-family: 'Bebas Neue', 'Impact', 'Arial Narrow', sans-serif;
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
 }
 .hl-word {
   position: relative;
@@ -1132,16 +1276,16 @@ html, body {
   padding: 3px 18px;
   border-radius: 999px;
   font-size: 26px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 .unit-label {
   margin-top: 10px;
-  font-size: 34px;
-  font-weight: 900;
-  letter-spacing: 0.01em;
+  font-size: 36px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: #ffffff;
   text-shadow: 0 4px 14px rgba(0,0,0,0.9);
@@ -1158,7 +1302,7 @@ html, body {
 }
 .op-glyph {
   font-size: 92px;
-  font-weight: 900;
+  font-weight: 400;
   color: #ffffff;
   text-shadow: 0 0 28px rgba(255,255,255,0.35);
 }
@@ -1191,9 +1335,9 @@ html, body {
   border-radius: 999px;
   background: #0d1017;
   border: 2.5px solid;
-  font-size: 26px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
+  font-size: 28px;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
   z-index: 8;
@@ -1224,10 +1368,11 @@ html, body {
   padding: 6px 24px;
   border-radius: 999px;
   font-size: 32px;
-  font-weight: 900;
+  font-weight: 400;
+  letter-spacing: 0.04em;
 }
 .split-pill.is-dark { background: #262b34; color: #e2e8f0; border: 2px solid rgba(255,255,255,0.2); }
-.split-big { font-size: 96px; font-weight: 900; line-height: 1; }
+.split-big { font-size: 96px; font-weight: 400; line-height: 1; }
 .split-sub { font-family: 'Inter', sans-serif; font-size: 24px; font-weight: 700; color: #94a3b8; }
 </style>
 </head>
@@ -1328,13 +1473,28 @@ export async function generateThumbnail(rawOpts) {
 
   const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
   try {
+    // Render at 2x deviceScaleFactor for crisp sub-pixel text, then downscale to target dims.
+    // This eliminates blurry 1x rendering and produces sharp edges at YouTube thumbnail scale.
     const page = await browser.newPage({
       viewport: { width: dims.width, height: dims.height },
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 2,
     });
-    await page.setContent(html, { waitUntil: "load" });
+    await page.setContent(html, { waitUntil: "networkidle" });
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: outPath, type: "png" });
+    const rawPng = await page.screenshot({ type: "png" });
+    // Downscale the 2x PNG (2*w x 2*h) back to exact target dims using bilinear sampling.
+    // Try sharp first (faster, higher quality); fall back to built-in pure-Node downscaler.
+    let finalPng;
+    try {
+      const sharp = (await import("sharp")).default;
+      finalPng = await sharp(rawPng)
+        .resize(dims.width, dims.height, { kernel: "lanczos3", fit: "fill" })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+    } catch {
+      finalPng = await downscalePng2x(rawPng, dims.width, dims.height);
+    }
+    await fs.writeFile(outPath, finalPng);
   } finally {
     await browser.close();
   }
